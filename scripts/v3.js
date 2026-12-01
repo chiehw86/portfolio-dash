@@ -40,6 +40,7 @@ const COLL_KEY = 'grp_collapsed_v2';   // v2:存 basket 名稱的雜湊,不存�
 const COLLAPSED = new Set((() => {
   try { return JSON.parse(localStorage.getItem(COLL_KEY) || '[]'); } catch (e) { return []; }
 })());
+const CLOSED_CKEY = '__closed_tracking__';   // v163:已出清追蹤的收疊鍵(跟 basket 的「區域||名稱」不會撞)
 const saveColl = () => { try { localStorage.setItem(COLL_KEY, JSON.stringify([...COLLAPSED])); } catch (e) {} };
 
 // ── 頂部導航:區域 chips + 點選後展開該區 basket 子列 ─────────────
@@ -1114,7 +1115,11 @@ function render() {
     const items = (P.closed_ytd || []).filter(c => c.ticker || c.name);
     if (!items.length && !EDIT) { cc.innerHTML = ''; }
     else {
-      cc.innerHTML = `<h2>已出清部位追蹤${EDIT ? ' <button id="addClosed" class="del" style="font-size:12px;padding:2px 8px">＋ 補登</button>' : ''}</h2><div class="tblwrap"><table>
+      // v163:可收疊(使用者 2026-12-01 要求)。狀態跟 basket 摺疊共用 COLLAPSED(存雜湊、純顯示偏好);
+      // 收起時標題後面留「N 檔 · 出清時年度損益合計」,收起來也看得到結論。編輯模式一律展開(＋ 補登在標題上)。
+      const cColl = !EDIT && COLLAPSED.has(fnv(CLOSED_CKEY));
+      const cSum = items.reduce((s, c) => s + (+c.usd_k || 0), 0);
+      cc.innerHTML = `<div class="csec${cColl ? ' collapsed' : ''}" data-ckey="${CLOSED_CKEY}"><h2>${EDIT ? '' : `<span class="gtoggle">${cColl ? '▸' : '▾'}</span> `}已出清部位追蹤${cColl ? ` <span class="mut" style="font-size:13px;font-weight:400">· ${items.length} 檔 · 出清時年度損益合計 <span class="${cls(cSum)}">${sign0(cSum)}</span></span>` : ''}${EDIT ? ' <button id="addClosed" class="del" style="font-size:12px;padding:2px 8px">＋ 補登</button>' : ''}</h2><div class="tblwrap"><table>
         <thead><tr><th>部位</th><th class="num">出清日</th><th class="num">出清時年度損益</th>
         <th class="num">出清價</th><th class="num">現價</th>
         <th class="num" title="該檔今天的漲跌">今日</th>
@@ -1142,7 +1147,7 @@ function render() {
         }).join('')}
         </tbody></table></div>
       <div class="note" style="margin-top:6px">出清價 = 出清當時最後成交價(快照);漲跌以原報價幣別計。出清後下跌 3% 以上判「賣對」,上漲 3% 以上判「賣早」。
-      <b>今日</b>是該檔今天的漲跌。剛出清、還沒跑過建置的部位要等下一輪才有報價。</div>`;
+      <b>今日</b>是該檔今天的漲跌。剛出清、還沒跑過建置的部位要等下一輪才有報價。</div></div>`;
     }
     // ── 減碼(部分出脫)──────────────────────────────────────────────
     // 與出清分開一張表:欄位不一樣(有減碼幅度、沒有「出清時年度損益」),
@@ -1326,6 +1331,17 @@ function render() {
       };
       rows.sort((a, b) => dir === 'desc' ? num(b) - num(a) : num(a) - num(b));
       rows.forEach(r => tb.insertBefore(r, sub));
+    });
+  });
+
+  // v163:已出清追蹤收疊(同一套 COLLAPSED;點到標題上的按鈕不算)
+  if (!EDIT) document.querySelectorAll('.csec[data-ckey] > h2').forEach(h => {
+    h.style.cursor = 'pointer';
+    h.addEventListener('click', e => {
+      if (e.target.closest('button')) return;
+      const k = fnv(h.parentElement.dataset.ckey);
+      COLLAPSED.has(k) ? COLLAPSED.delete(k) : COLLAPSED.add(k);
+      saveColl(); render();
     });
   });
 
