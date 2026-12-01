@@ -97,6 +97,7 @@ button[disabled] { opacity:.45; cursor:default; }
 .gtoggle { color: var(--mut); font-size: 12px; }
 .grp.collapsed thead { display: none; }
 .grp.collapsed tbody tr:not(.subtotal) { display: none; }
+.csec.collapsed > .tblwrap, .csec.collapsed > .note { display: none; }   /* v163 已出清追蹤收疊 */
 .grp[data-gkey] > h3 { user-select: none; }
 
 /* ── 欄位排序指示 ─────────────────────────── */
