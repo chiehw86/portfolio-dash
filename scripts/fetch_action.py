@@ -996,13 +996,24 @@ def _csv_rows(url):
 
 try:                                                   # 美債(CSV 由新到舊)
     _yr = now.year
-    _tsy = lambda yr: _csv_rows(
-        f"https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
-        f"daily-treasury-rates.csv/{yr}/all?type=daily_treasury_yield_curve"
-        f"&field_tdr_date_value={yr}&_format=csv")
+    # v164:財政部網站 2026-12 改版,舊的 daily-treasury-rates.csv 端點回 404,美債四格整排消失。
+    # 新網址是年度檔(格式與舊的完全相同:同一組欄名、由新到舊);舊網址留作備援,哪個先給出有效表頭就用哪個。
+    _TSY_B = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+    def _tsy(yr):
+        for _u in (f"{_TSY_B}daily-treasury-rate-archives/par-yield-curve-rates-{yr}.csv",
+                   f"{_TSY_B}daily-treasury-rates.csv/{yr}/all?type=daily_treasury_yield_curve"
+                   f"&field_tdr_date_value={yr}&_format=csv"):
+            try:
+                _r = _csv_rows(_u)
+                if _r and "10 Yr" in _r[0]:
+                    return _r
+            except Exception:
+                pass
+        return []
     _rows = _tsy(_yr)
     if len(_rows) < 3:                                 # 年初資料不足兩列 → 併入去年
-        _rows += _tsy(_yr - 1)[1:]
+        _py = _tsy(_yr - 1)                            # v164:新年度檔在第一個交易日前是 404 → 表頭也要從去年拿
+        _rows = (_rows[:1] or _py[:1]) + _rows[1:] + _py[1:]
     _hdr = _rows[0]
     # 一律用官方收盤,不接即時源:^TNX/^TYX 在不同環境回傳格式不一
     # (有時是殖利率×10、有時是殖利率本身),2026-08-28 實測誤差十倍
@@ -1017,7 +1028,8 @@ try:                                                   # 美債(CSV 由新到舊
         _add_yld(f"美債 {_t}", _v[0][1], _v[1][1] if len(_v) > 1 else None,
                  False, f"收盤 {int(_m):02d}/{int(_d2):02d}", 2)
 except Exception:
-    pass
+    # v164:以前這裡靜默吞掉,來源改版後美債整排消失好幾天才被發現。只印一行警告(不含任何持倉資訊)。
+    print("::warning::美債殖利率抓取失敗(來源可能改版)")
 
 try:                                                   # 日債(CSV 由舊到新)
     _rows = _csv_rows("https://www.mof.go.jp/english/policy/jgbs/reference/"
