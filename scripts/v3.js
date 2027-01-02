@@ -3070,7 +3070,10 @@ function hgLiveMv(label) {
 // 持股直接取這一頁有即時報價的部位(不含重複列示);Beta、基準與避險工具的規格由另一端算好送來,
 // 這裡只負責分組、加權與換算口數 —— 所以這支腳本裡不會出現任何基準或工具的名稱。
 // 金額顯示:內部用千美元算,畫面一律百萬美元(位數隨大小調整)
-const hgM = k => { if (k == null || !isFinite(k)) return '—'; const v = k / 1000, a = Math.abs(v); return v.toLocaleString('en-US', a >= 100 ? {maximumFractionDigits: 0} : a >= 10 ? {minimumFractionDigits: 1, maximumFractionDigits: 1} : a >= 1 ? {minimumFractionDigits: 2, maximumFractionDigits: 2} : a >= 0.1 || a === 0 ? {minimumFractionDigits: 3, maximumFractionDigits: 3} : {minimumFractionDigits: 4, maximumFractionDigits: 4}); };
+const hgM = k => { if (k == null || !isFinite(k)) return '—'; const v = k / 1000; if (v !== 0 && Math.abs(v) < 0.05) return (v < 0 ? '>−' : '<') + '0.1'; return v.toLocaleString('en-US', {minimumFractionDigits: 1, maximumFractionDigits: 1}); };
+// 每口名目、每口保證金這種小數字:一位小數會變成 0.0,所以保留到看得出差別的位數
+const hgMs = k => { if (k == null || !isFinite(k)) return '—'; const v = k / 1000, a = Math.abs(v); return v.toLocaleString('en-US', a >= 1 ? {minimumFractionDigits: 1, maximumFractionDigits: 1} : a >= 0.1 ? {minimumFractionDigits: 2, maximumFractionDigits: 2} : {minimumFractionDigits: 3, maximumFractionDigits: 3}); };
+const HG_STRESS = 0.10;   // 壓力追繳:假設避險工具對應的指數上漲 10%
 const HG_SFX = {TPE: '.TW', TWO: '.TWO', TYO: '.T', KRX: '.KS', KOSDAQ: '.KQ', LON: '.L'};
 function hgYsym(t) {
   const a = String(t || '').split(':'), c = (a[0] || '').trim().toUpperCase(), ex = (a[1] || '').toUpperCase();
@@ -3127,7 +3130,7 @@ function hgBetaHtml() {
         const per = f.mult == null ? (+cfg[ck] || null) : (px && fx ? px * f.mult / fx / 1000 : null);   // USD K
         const qty = pct => per ? (w.exp * pct / per) : null;
         const fq = v => v == null ? '<span class="mut">—</span>' : (per < 1 ? fmt0(v) : v.toFixed(1));
-        const shown = per == null ? '' : hgM(per);
+        const shown = per == null ? '' : hgMs(per);
         const perCell = !ck || f.px ? (shown || '<span class="mut">—</span>')
           : (HEDGE_ED && HEDGE_ED.k === 'cfg' && HEDGE_ED.key === ck && HEDGE_ED.fid === f.id ? `<input class="hgin" data-k="cfg" data-key="${ck}"${f.lk ? '' : ' data-mul="1000"'} value="${esc(cfg[ck] == null ? '' : (f.lk ? cfg[ck] : cfg[ck] / 1000))}">`
              : (EDIT ? `<span class="hged" data-hk="cfg" data-key="${ck}" data-fid="${f.id}" title="${f.lk ? '點一下輸入指數點數' : '點一下輸入每口名目金額(百萬美元)'}">${cfg[ck] != null ? (f.lk ? '指數 ' + fmt1(cfg[ck]) + ' → ' + shown : shown) : '<span class="mut">＋輸入' + (f.lk ? '指數點數' : '') + '</span>'}</span>`
@@ -3137,13 +3140,13 @@ function hgBetaHtml() {
         const imfx = f.imc ? +FX[f.imc] : 1;
         const im = cfg[mk] != null ? +cfg[mk] : (f.im != null && imfx ? +f.im / imfx : null), up = (B.up || {})[f.ref];
         const imCell = HEDGE_ED && HEDGE_ED.k === 'cfg' && HEDGE_ED.key === mk ? `<input class="hgin" data-k="cfg" data-key="${mk}" data-mul="1000000" value="${esc(im == null ? '' : +(im / 1e6).toFixed(6))}">`
-          : (EDIT ? `<span class="hged" data-hk="cfg" data-key="${mk}" data-fid="${f.id}" title="點一下輸入券商收的每口原始保證金(百萬美元)">${im != null ? hgM(im / 1000) : '<span class="mut">＋輸入</span>'}</span>`
-                  : (im != null ? hgM(im / 1000) + (cfg[mk] == null && f.imd ? `<span class="mut" title="${esc(f.imd)}"> 參考</span>` : '') : '<span class="mut">未設定</span>'));
-        const stress = n != null && per && up ? n * per * 1000 * up.v : null;
+          : (EDIT ? `<span class="hged" data-hk="cfg" data-key="${mk}" data-fid="${f.id}" title="點一下輸入券商收的每口原始保證金(百萬美元)">${im != null ? hgMs(im / 1000) : '<span class="mut">＋輸入</span>'}</span>`
+                  : (im != null ? hgMs(im / 1000) + (cfg[mk] == null && f.imd ? `<span class="mut" title="${esc(f.imd)}"> 參考</span>` : '') : '<span class="mut">未設定</span>'));
+        const stress = n != null && per ? n * per * 1000 * HG_STRESS : null;
         lines.push(`<tr><td>${esc(f.n)}</td><td class="num">${hgB(w.beta)}</td><td class="num">${hgM(w.exp)}</td><td class="num">${perCell}</td>` +
           `<td class="num">${hgM(w.exp * 0.25)}</td><td class="num">${fq(q)}</td><td class="num">${n == null ? '<span class="mut">—</span>' : n}</td>` +
           `<td class="num">${imCell}</td><td class="num">${n != null && im != null ? hgM(n * im / 1000) : '<span class="mut">—</span>'}</td>` +
-          `<td class="num"${up ? ` title="${esc(up.a)} 至 ${esc(up.b)}"` : ''}>${up ? '+' + (up.v * 100).toFixed(1) + '%' : '<span class="mut">—</span>'}</td>` +
+          `<td class="num"${up ? ` title="過去十年 20 個交易日最大漲幅 +${(up.v * 100).toFixed(1)}%(${esc(up.a)} 至 ${esc(up.b)})"` : ''}>+${(HG_STRESS * 100).toFixed(0)}%</td>` +
           `<td class="num">${stress == null ? '<span class="mut">—</span>' : hgM(stress / 1000)}</td>` +
           `<td class="num"><b>${stress != null && im != null ? hgM((n * im + stress) / 1000) : '<span class="mut">—</span>'}</b></td></tr>`);
       });
@@ -3152,7 +3155,7 @@ function hgBetaHtml() {
       `<th class="num">25% 名目</th><th class="num">口數</th><th class="num">下單口數</th><th class="num">每口保證金</th><th class="num">保證金</th>` +
       `<th class="num">壓力漲幅</th><th class="num">壓力追繳</th><th class="num">建議預留</th></tr></thead><tbody>` + lines.join('') + '</tbody></table></div>';
   });
-  o += `<div class="note hgn">金額單位:百萬美元。${esc(B.note || '')}。β 調整曝險 = Σ 市值 × 對該工具的 β;口數 = 25% 避險名目 ÷ 每口名目,下單口數取整數(不足 1 口以 1 口計,等於超額避險)。保證金 = 下單口數 × 每口原始保證金(標「參考」的是公開的指示性金額,以券商實際收取為準,編輯模式可改)。壓力追繳 = 下單口數 × 每口名目 × 該指數十年內 20 個交易日的最大漲幅(空頭期貨在指數上漲時虧損,要補現金);建議預留 = 保證金 + 壓力追繳,按期貨與現股不同帳戶、不能互抵計算。未計交易成本與展期。` +
+  o += `<div class="note hgn">金額單位:百萬美元。${esc(B.note || '')}。β 調整曝險 = Σ 市值 × 對該工具的 β;口數 = 25% 避險名目 ÷ 每口名目,下單口數取整數(不足 1 口以 1 口計,等於超額避險)。保證金 = 下單口數 × 每口原始保證金(標「參考」的是公開的指示性金額,以券商實際收取為準,編輯模式可改)。壓力追繳 = 下單口數 × 每口名目 × 10%(假設指數上漲 10%;空頭期貨在指數上漲時虧損,要補現金。過去十年 20 個交易日的最大漲幅約 21–28%,比這個假設大);建議預留 = 保證金 + 壓力追繳,按期貨與現股不同帳戶、不能互抵計算。未計交易成本與展期。` +
     `相關係數低(約 0.3 以下)表示該工具對這檔的避險效果有限。${rest.length ? `沒有即時報價的部位(基金、私募、靜態淨值)未納入,合計 ${hgM(restMv)} 百萬美元。` : ''}</div>`;
   return o;
 }
@@ -3257,7 +3260,7 @@ function renderHedge() {
     if (HEDGE_ED && HEDGE_ED.k === k && HEDGE_ED.sec === sec) return `<input class="hgin" data-k="${k}"${sec == null ? '' : ` data-sec="${sec}"`} value="${esc(v || '')}">`;
     return EDIT ? `<span class="hged" data-hk="${k}"${sec == null ? '' : ` data-sec="${sec}"`} title="點一下修改">${esc(v || '') || `<span class="mut">${ph}</span>`}</span>` : esc(v || '');
   };
-  let grand = 0, grandN = 0, body = '';
+  let grand = 0, grandN = 0, body = '', risk = hgRiskHtml();
   h.sections.forEach((sec, si) => {
     const cols = sec.cols || [], rows = sec.rows || [];
     const mvC = cols.indexOf('市值');
@@ -3282,13 +3285,14 @@ function renderHedge() {
         return `<td class="${txt[ci] ? '' : 'num '}${txt[ci] ? '' : hgSign(v)}${EDIT ? ' hged' : ''}"${EDIT ? ` data-sec="${si}" data-r="${ri}" data-c="${ci}" title="點一下修改"` : ''}>${esc(v)}</td>`;
       }).join('') + '</tr>').join('') + '</tbody></table></div>' +
       ((sec.note || EDIT) ? `<div class="note hgn">${edt('snote', sec.note, '＋說明', si)}</div>` : '');
+    if (si === 0) { body += risk; risk = ''; }          // 風險分解與壓力測試排在第一張表(門檻)之後
   });
   el.innerHTML = `<div class="csec${coll ? ' collapsed' : ''}" data-hckey="1"><h2 class="hgt">${EDIT ? '' : `<span class="gtoggle">${coll ? '▸' : '▾'}</span> `}避險與每週評分` +
     `<span class="mut" style="font-size:13px;font-weight:400"> · ${esc(h.asof || '')}${grandN ? ` · 依目前持倉 ${hgM(grand * 1000)} 百萬美元` : ''}</span></h2>` +
     `<div class="note"><b>${edt('title', h.title, '＋標題')}</b>${h.at ? ` · ${esc(h.by || '')} 更新於 ${esc(tm(h.at))}` : ''}` +
     `${h.editAt && (!h.at || h.editAt > h.at) ? ` · <span class="up">${esc(h.editBy || '')} 手動修改於 ${esc(tm(h.editAt))}</span>` : ''}` +
     `${EDIT ? ` · 資料日期 ${edt('asof', h.asof, '＋日期')}` : ''}<br>${edt('note', h.note, '＋備註')}</div>` +
-    `<div class="tblwrap hgwrap">${hgBetaHtml()}${hgRiskHtml()}${body}</div>` +
+    `<div class="tblwrap hgwrap">${hgBetaHtml()}${risk}${body}</div>` +
     `<div class="note">每週排程整份更新;進入編輯模式後點任何一格可以手動修改,下一期更新時會被新內容取代。金額單位一律百萬美元;市值欄對得上持倉的列用這一頁的即時市值。${HEDGE_MSG ? ' · ' + esc(HEDGE_MSG) : ''}</div></div>`;
   const i = el.querySelector('.hgin');
   if (i) { i.focus(); i.select(); }
