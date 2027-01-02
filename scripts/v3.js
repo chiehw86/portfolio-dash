@@ -31,6 +31,10 @@ function applyHideUNL() {
   }
 }
 let EDIT = false;      // 編輯模式開關
+// v165 避險與每週評分的狀態(放最前面:render / renderNav 一開始就會讀到)
+const HEDGE_URL = 'https://stock-watch.chieh86.workers.dev/api/x/hedge';
+const HEDGE_CKEY = '__hedge_scores__';
+let HEDGE = null, HEDGE_MSG = '', HEDGE_ED = null, HEDGE_TK = null, HEDGE_BETA = null;
 // 靜態部位從未蓋章時的預設「資料截至」:目前這批 NAV 來自 2026-08-19 的報表
 const NAV_ASOF_DEFAULT = '2026-08-19';
 const todayTaipei = () => new Date(Date.now() + 8*3600e3).toISOString().slice(0, 10);
@@ -53,6 +57,7 @@ function renderNav() {
     `<a href="#sec-${esc(r.key)}" class="regchip${SUBREG === r.key ? ' on' : ''}" data-reg="${esc(r.key)}">${esc(short(r))}${r.groups.length > 1 ? ' ▾' : ''}</a>`);
   if ((P.closed_ytd || []).length || (P.trims || []).length)
     chips.push('<a href="#closedcard">已出清/減碼</a>');
+  if (HEDGE) chips.push('<a href="#hedgecard">避險評分</a>');
   chips.push('<a href="#alloccard">配置</a>', '<a href="#histcard">走勢</a>',
              '<a href="#fxcard">曝險</a>', '<a href="#tilesec">指數</a>');
   const sr = P.regions.find(r => r.key === SUBREG);
@@ -693,7 +698,7 @@ function buildReport() {
   return `<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><title>投資組合匯總報表 ${nowTpe}</title>
 <style>
   @page { size: A4 landscape; margin: 12mm; }
-  body { font: 12px/1.45 -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; color: #111; background: #fff; margin: 0; padding: 18px 22px; }
+  body { font: 12px/1.45 -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", sans-serif; color: #111; background: #fff; margin: 0; padding: 18px 22px; }
   h1 { font-size: 18px; margin: 0 0 2px; }
   .meta { color: #555; font-size: 11px; margin-bottom: 12px; }
   .kpis { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 14px; }
@@ -1344,6 +1349,8 @@ function render() {
       saveColl(); render();
     });
   });
+
+  renderHedge();   // v165:避險與每週評分(編輯模式切換時要跟著重畫)
 
   // 群組摺疊:點標題切換(編輯模式下標題是輸入框,不啟用)
   if (!EDIT) document.querySelectorAll('.grp[data-gkey] > h3').forEach(h => {
@@ -3024,3 +3031,283 @@ setTimeout(async () => {
   render();
   renderAlerts();
 }, 0);
+
+// ── v165:避險與每週評分 ─────────────────────────────────────────────
+// 內容(幾張表:標題、欄名、每列文字)存在另一個服務,由每週排程整份寫入;這裡在頁面解密後
+// 用「同步金鑰推導出來的讀寫碼」去讀,所以這支公開的腳本裡沒有任何表格內容,也沒有金鑰。
+// 「市值」欄:列名括號裡的代碼對得上目前持倉時,直接用這一頁的即時市值,不用手動維護。
+async function hedgeTok() {
+  if (!SYNC || !SYNC.key || !(crypto && crypto.subtle)) return null;
+  if (!HEDGE_TK) {
+    const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('hedge|' + SYNC.key));
+    HEDGE_TK = [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  return HEDGE_TK;
+}
+async function loadHedge() {
+  try {
+    const tk = await hedgeTok();
+    if (!tk) { HEDGE_MSG = ''; return; }                      // 沒有同步金鑰(本機預覽)就不顯示這一塊
+    const syms = [...new Set(hgHoldings().map(x => x.y).filter(Boolean))];
+    const r = await fetch(HEDGE_URL + (syms.length ? '?syms=' + encodeURIComponent(syms.join(',')) : ''), {headers: {'x-hedge-token': tk}, cache: 'no-store'});
+    if (!r.ok) { HEDGE_MSG = r.status === 403 ? '讀寫碼不符(另一端尚未設定)' : '讀取失敗(' + r.status + ')'; }
+    else { const j = await r.json(); HEDGE = j.hedge || null; HEDGE_BETA = j.beta || null; HEDGE_MSG = HEDGE ? '' : '評分表尚無資料,等每週排程寫入'; }
+  } catch (e) { HEDGE_MSG = '讀取失敗(連線)'; }
+  renderHedge(); renderNav();
+}
+const hgNum = v => { const m = String(v == null ? '' : v).replace(/[,\s]/g, '').replace(/[−－]/g, '-').match(/^[+＋]?(-?\d+(\.\d+)?)%?$/); return m ? +m[1] : null; };
+const hgSign = v => /^[+＋]\s*\d/.test(v) ? 'hpos' : /^[−－-]\s*\d/.test(v) ? 'hneg' : '';
+const hgIsNum = v => v === '' || v === '—' || hgNum(v) != null;
+// 列名裡最後一組括號的代碼 → 目前持倉(不含重複列示)的即時市值;對不到回 null
+function hgLiveMv(label) {
+  const m = String(label || '').match(/\(([A-Za-z0-9.]{1,12})\)\s*$/);
+  if (!m) return null;
+  const code = m[1].toUpperCase();
+  const ps = nonDup().filter(p => typeof p.ticker === 'string' && p.ticker.split(':')[0].toUpperCase() === code);
+  return ps.length ? ps.reduce((s, p) => s + (+effMv(p) || 0), 0) : null;
+}
+// ── 持股 Beta 與避險試算 ──
+// 持股直接取這一頁有即時報價的部位(不含重複列示);Beta、基準與避險工具的規格由另一端算好送來,
+// 這裡只負責分組、加權與換算口數 —— 所以這支腳本裡不會出現任何基準或工具的名稱。
+const HG_SFX = {TPE: '.TW', TWO: '.TWO', TYO: '.T', KRX: '.KS', KOSDAQ: '.KQ', LON: '.L'};
+function hgYsym(t) {
+  const a = String(t || '').split(':'), c = (a[0] || '').trim().toUpperCase(), ex = (a[1] || '').toUpperCase();
+  if (!c) return null;
+  if (ex === 'HKG') return c.replace(/^0+/, '').padStart(4, '0') + '.HK';
+  if (HG_SFX[ex]) return c + HG_SFX[ex];
+  return /^(|NASDAQ|NYSE|NYSEARCA|NYSEAMERICAN|AMEX|BATS|OTCMKTS)$/.test(ex) ? c.replace('.', '-') : null;
+}
+function hgHoldings() {
+  return nonDup().filter(p => p.kind === 'live' && typeof p.ticker === 'string').map(p =>
+    ({name: p.name, y: hgYsym(p.ticker), mv: +effMv(p) || 0, grp: (p._g && p._g.name) || '', reg: (p._r && p._r.name) || '', theme: p.theme || ''}));
+}
+const hgB = v => v == null ? '<span class="mut">—</span>' : (+v).toFixed(2);
+function hgBetaHtml() {
+  const B = HEDGE_BETA;
+  if (!B || !B.rows) return '';
+  const cfg = (HEDGE && HEDGE.cfg) || {};
+  const hold = hgHoldings(), bk = new Map();
+  const label = {TW: '台股', JP: '日股', KR: '韓股', HK: '港股'};
+  for (const x of hold) {
+    const r = B.rows[x.y] || {};
+    const semi = /半導體|AI/.test(x.reg + x.grp + x.theme);
+    const key = r.mkt === 'US' ? (semi ? 'US1' : 'US2') : (r.mkt || 'ZZ');
+    const nm = r.mkt === 'US' ? (semi ? '美股 · 半導體／AI' : '美股 · 其他') : (label[r.mkt] || '其他市場(未設定基準)');
+    if (!bk.has(key)) bk.set(key, {nm, mk: r.mkt, hedge: key !== 'US2', rows: []});
+    bk.get(key).rows.push({...x, r});
+  }
+  const rest = nonDup().filter(p => !(p.kind === 'live' && typeof p.ticker === 'string'));
+  const restMv = rest.reduce((s, p) => s + (+effMv(p) || 0), 0);
+  let o = '<h3 class="hgh">持股 Beta 與避險試算</h3>';
+  const ord = {TW: 0, US1: 1, US2: 2, JP: 3, KR: 4, HK: 5};
+  [...bk.keys()].sort((a, b) => (ord[a] ?? 9) - (ord[b] ?? 9)).forEach(key => {
+    const g = bk.get(key), M = (B.mkts || {})[g.mk] || {}, hd = g.hedge ? (M.hdg || []) : (M.hdg2 || []), hk = g.hedge ? 'h' : 'h2';
+    const tot = g.rows.reduce((s, x) => s + x.mv, 0);
+    const wsum = f => { let a = 0, w = 0; g.rows.forEach(x => { const v = f(x); if (v != null) { a += v * x.mv; w += x.mv; } }); return w ? {exp: a, beta: a / w} : null; };
+    const wm = wsum(x => x.r.m && x.r.m.beta);
+    const wh = hd.map((_, j) => wsum(x => x.r[hk] && x.r[hk][j] && x.r[hk][j].beta));
+    o += `<div class="note hgn"><b>${esc(g.nm)}</b> · ${fmt0(tot)} USD K</div><div class="tblwrap"><table class="hg"><thead><tr><th>部位</th><th>分類</th><th class="num">市值</th>` +
+      `<th class="num">β ${esc((M.mkt || {}).n || '大盤')}</th><th class="num">相關</th>` +
+      hd.map(x => `<th class="num">β ${esc(x.n)}</th><th class="num">相關</th>`).join('') + '</tr></thead><tbody>' +
+      g.rows.sort((a, b) => b.mv - a.mv).map(x => `<tr><td>${esc(x.name)}</td><td class="mut">${esc(x.grp)}</td><td class="num">${fmt0(x.mv)}</td>` +
+        `<td class="num">${hgB(x.r.m && x.r.m.beta)}</td><td class="num mut">${hgB(x.r.m && x.r.m.corr)}</td>` +
+        hd.map((_, j) => { const q = x.r[hk] && x.r[hk][j]; return `<td class="num">${hgB(q && q.beta)}</td><td class="num mut">${hgB(q && q.corr)}</td>`; }).join('') + '</tr>').join('') +
+      `<tr class="hgsub"><td>加權合計</td><td></td><td class="num">${fmt0(tot)}</td><td class="num">${hgB(wm && wm.beta)}</td><td></td>` +
+      wh.map(w => `<td class="num">${hgB(w && w.beta)}</td><td></td>`).join('') + '</tr></tbody></table></div>';
+    // 避險試算:Beta 調整後曝險 = Σ 市值 × Beta;每口(股)名目 = 價位 × 每點金額,換成美元
+    const lines = [];
+    [{s: (M.mkt || {}).s, w: wm}, ...hd.map((x, j) => ({s: x.s, w: wh[j]}))].forEach(x => {
+      const w = x.w; if (!w) return;
+      (M.fut || []).filter(f => f.ref === x.s && (f.b == null || f.b === (g.hedge ? 0 : 1))).forEach(f => {
+        const fx = f.cur === 'USD' ? 1 : +FX[f.cur];
+        const ck = f.mult == null ? f.id + '_k' : (f.lk || '');   // 要手動填的那一格:每口名目,或指數點數
+        const px = f.px || (f.lk ? +cfg[f.lk] : 0);
+        const per = f.mult == null ? (+cfg[ck] || null) : (px && fx ? px * f.mult / fx / 1000 : null);   // USD K
+        const qty = pct => per ? (w.exp * pct / per) : null;
+        const fq = v => v == null ? '<span class="mut">—</span>' : (per < 1 ? fmt0(v) : v.toFixed(1));
+        const shown = per == null ? '' : (per < 1 ? per.toFixed(3) : fmt1(per));
+        const perCell = !ck || f.px ? (shown || '<span class="mut">—</span>')
+          : (HEDGE_ED && HEDGE_ED.k === 'cfg' && HEDGE_ED.key === ck && HEDGE_ED.fid === f.id ? `<input class="hgin" data-k="cfg" data-key="${ck}" value="${esc(cfg[ck] == null ? '' : cfg[ck])}">`
+             : (EDIT ? `<span class="hged" data-hk="cfg" data-key="${ck}" data-fid="${f.id}" title="${f.lk ? '點一下輸入指數點數' : '點一下輸入每口名目金額(USD K)'}">${cfg[ck] != null ? (f.lk ? '指數 ' + fmt1(cfg[ck]) + ' → ' + shown : shown) : '<span class="mut">＋輸入' + (f.lk ? '指數點數' : '') + '</span>'}</span>`
+                     : (cfg[ck] != null ? shown : `<span class="mut">未設定(編輯模式可填${f.lk ? '指數點數' : ''})</span>`)));
+        lines.push(`<tr><td>${esc(f.n)}</td><td class="num">${hgB(w.beta)}</td><td class="num">${fmt0(w.exp)}</td><td class="num">${perCell}</td>` +
+          [0.25, 0.5, 1].map(pc => `<td class="num">${fmt0(w.exp * pc)}</td><td class="num">${fq(qty(pc))}</td>`).join('') + '</tr>');
+      });
+    });
+    if (lines.length) o += `<div class="tblwrap"><table class="hg hgcalc"><thead><tr><th>避險工具</th><th class="num">加權 β</th><th class="num">β 調整曝險</th><th class="num">每口(股)名目</th>` +
+      ['25%', '50%', '100%'].map(t => `<th class="num">${t} 名目</th><th class="num">口(股)數</th>`).join('') + '</tr></thead><tbody>' + lines.join('') + '</tbody></table></div>';
+  });
+  o += `<div class="note hgn">金額單位 USD K。${esc(B.note || '')}。β 調整曝險 = Σ 市值 × 對該工具的 β;口(股)數 = 要避險的名目 ÷ 每口(股)名目,未考慮保證金與交易成本。` +
+    `相關係數低(約 0.3 以下)表示該工具對這檔的避險效果有限。${rest.length ? `沒有即時報價的部位(基金、私募、靜態淨值)未納入,合計 ${fmt0(restMv)} USD K。` : ''}</div>`;
+  return o;
+}
+// ── 風險分解與壓力測試 ──
+// 用今天的持股權重套在過去一年每天的報酬上(歷史模擬)。每個部位的美元報酬拆成三塊:
+//   大盤 = Beta × 當地大盤報酬;匯率 = 當地貨幣對美元的變動;個別 = 剩下的
+// 各塊對組合波動的貢獻 = 那一塊與組合報酬的共變異 ÷ 組合變異,加總剛好 100%。
+// 跨市場收盤時間不同,所以共變異用 5 個交易日的重疊報酬算;單日損失另外用日報酬算。
+const HG_H = 5;
+function hgRiskCalc() {
+  const B = HEDGE_BETA;
+  if (!B || !B.ser || !B.rows) return null;
+  const all = hgHoldings().filter(x => x.mv > 0), pos = [], out = [];
+  for (const x of all) {
+    const r = x.y && B.rows[x.y];
+    if (r && r.m && r.m.beta != null && B.ser[x.y] && B.ser[r.m.s] && (!B.fx[r.mkt] || B.ser[B.fx[r.mkt].s])) pos.push({...x, mk: r.mkt, ms: r.m.s, beta: +r.m.beta, fs: B.fx[r.mkt] ? B.fx[r.mkt].s : null});
+    else out.push(x);
+  }
+  if (pos.length < 1) return null;
+  const tot = pos.reduce((s, x) => s + x.mv, 0);
+  const days = [...new Set(pos.flatMap(x => B.ser[x.y].d))].sort();
+  const fill = sym => { const h = B.ser[sym], m = new Map(h.d.map((d, i) => [d, h.c[i]])); let v = null, j = 0; const hd = h.d;
+    return days.map(d => { while (j < hd.length && hd[j] <= d) { v = h.c[j]; j++; } return v; }); };   // 休市日沿用前一個收盤
+  const S = {}; const get = sym => S[sym] || (S[sym] = fill(sym));
+  pos.forEach(x => { get(x.y); get(x.ms); if (x.fs) get(x.fs); });
+  let t0 = 0; for (const a of Object.values(S)) { const k = a.findIndex(v => v != null); if (k < 0) return null; t0 = Math.max(t0, k); }
+  const n = days.length - t0; if (n < 60 + HG_H) return null;
+  const chg = (a, t, h) => a[t] / a[t - h] - 1;
+  // 每個部位在 t 日、h 日報酬的三塊(都已乘上權重)
+  const parts = (x, t, h) => { const w = x.mv / tot, loc = chg(S[x.y], t, h), m = chg(S[x.ms], t, h), fx = x.fs ? S[x.fs][t - h] / S[x.fs][t] - 1 : 0;
+    const usd = (1 + loc) * (1 + fx) - 1; return {mk: w * x.beta * m, fx: w * fx, id: w * (usd - x.beta * m - fx), all: w * usd}; };
+  const series = h => { const P = [], C = pos.map(() => ({mk: [], fx: [], id: [], all: []})), D = [];
+    for (let t = t0 + h; t < days.length; t++) { let p = 0; pos.forEach((x, i) => { const q = parts(x, t, h); for (const k in q) C[i][k].push(q[k]); p += q.all; }); P.push(p); D.push(days[t]); }
+    return {P, C, D}; };
+  const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+  const cov = (a, b) => { const ma = mean(a), mb = mean(b); let s = 0; for (let i = 0; i < a.length; i++) s += (a[i] - ma) * (b[i] - mb); return s / (a.length - 1); };
+  const R = series(HG_H), vP = cov(R.P, R.P), ann = Math.sqrt(252 / HG_H);
+  const add = (m, k, v, nm) => { const o = m.get(k) || {nm, v: 0}; o.v += v; m.set(k, o); };
+  const fac = new Map(), idio = [], per = [];
+  pos.forEach((x, i) => { const c = R.C[i];
+    add(fac, 'm' + x.mk, cov(c.mk, R.P) / vP, ((B.mkts[x.mk] || {}).mkt || {}).n || x.mk);
+    if (x.fs) add(fac, 'f' + x.mk, cov(c.fx, R.P) / vP, B.fx[x.mk].n);
+    idio.push({nm: x.name, v: cov(c.id, R.P) / vP});
+    per.push({nm: x.name, mv: x.mv, w: x.mv / tot, vol: Math.sqrt(cov(c.all, c.all)) / (x.mv / tot) * ann, rc: cov(c.all, R.P) / vP}); });
+  // 單日損失:今天的權重 × 過去每一天
+  const D1 = series(1), srt = D1.P.map((v, i) => [v, D1.D[i]]).sort((a, b) => a[0] - b[0]), k = Math.floor(srt.length * 0.01);
+  const worst = h => { const q = series(h); let b = 0; q.P.forEach((v, i) => { if (v < q.P[b]) b = i; }); const t = days.indexOf(q.D[b]); return {v: q.P[b], a: days[t - h], b: q.D[b]}; };
+  // 情境:大盤 × Beta + 匯率(不含個別風險)
+  const scen = (B.scen || []).map(sc => { let pl = 0, ok = true; const by = {};
+    pos.forEach(x => { const sh = sc.sh[x.mk]; if (!sh || sh.fx == null) { ok = false; return; } const v = x.mv * (x.beta * sh.m + sh.fx); pl += v; by[x.mk] = (by[x.mk] || 0) + v; });
+    return ok ? {n: sc.n, a: sc.a, b: sc.b, pl, by} : null; }).filter(Boolean);
+  const hyp = d => pos.reduce((s, x) => s + x.mv * x.beta * d, 0);
+  const big = pos.reduce((a, b) => b.mv > a.mv ? b : a);
+  return {tot, pos, out, n: R.P.length, from: days[t0], to: days[days.length - 1], vol: Math.sqrt(vP) * ann,
+    fac: [...fac.values()].sort((a, b) => b.v - a.v), idio: idio.sort((a, b) => b.v - a.v), per: per.sort((a, b) => b.rc - a.rc),
+    var99: srt[k][0], es99: mean(srt.slice(0, k + 1).map(v => v[0])), w1: srt[0], w5: worst(5), w20: worst(20), n1: srt.length,
+    scen, h10: hyp(-0.1), h20: hyp(-0.2), fxd: pos.reduce((s, x) => s + (x.fs ? x.mv * (1 / 1.05 - 1) : 0), 0), big};
+}
+function hgRiskHtml() {
+  let r = null;
+  try { r = hgRiskCalc(); } catch (e) { return ''; }
+  if (!r) return '';
+  const pc = (v, d) => (v * 100).toFixed(d == null ? 1 : d) + '%', md = d => String(d).slice(5).replace('-', '/');
+  const amt = v => `${fmt0(v * r.tot)}`, row = (a, b, c) => `<tr><td>${a}</td><td class="num">${b}</td><td class="num">${c}</td></tr>`;
+  const idTot = r.idio.reduce((s, x) => s + x.v, 0);
+  let o = `<h3 class="hgh">風險分解與壓力測試</h3><div class="note hgn">涵蓋 ${r.pos.length} 個有日線的部位,合計 ${fmt0(r.tot)} USD K;以今天的權重套用 ${md(r.from)}–${md(r.to)} 的歷史報酬。` +
+    `<b>年化波動 ${pc(r.vol)}</b>(未計期貨等避險部位)。</div>`;
+  o += '<div class="hg2"><div class="tblwrap"><table class="hg"><thead><tr><th>風險來源</th><th class="num">占組合波動</th></tr></thead><tbody>' +
+    r.fac.map(x => `<tr><td>${esc(x.nm)}</td><td class="num">${pc(x.v)}</td></tr>`).join('') +
+    r.idio.filter(x => Math.abs(x.v) >= 0.005).map(x => `<tr><td>個別風險 · ${esc(x.nm)}</td><td class="num">${pc(x.v)}</td></tr>`).join('') +
+    `<tr class="hgsub"><td>個別風險合計(指數期貨避不掉)</td><td class="num">${pc(idTot)}</td></tr></tbody></table></div>`;
+  o += '<div class="tblwrap"><table class="hg"><thead><tr><th>部位</th><th class="num">權重</th><th class="num">自身年化波動</th><th class="num">占組合波動</th></tr></thead><tbody>' +
+    r.per.map(x => `<tr><td>${esc(x.nm)}</td><td class="num">${pc(x.w)}</td><td class="num">${pc(x.vol, 0)}</td><td class="num">${pc(x.rc)}</td></tr>`).join('') + '</tbody></table></div></div>';
+  o += '<div class="hg2"><div class="tblwrap"><table class="hg"><thead><tr><th>歷史模擬(今天的權重)</th><th class="num">報酬</th><th class="num">USD K</th></tr></thead><tbody>' +
+    row(`單日 99% 損失(${r.n1} 天裡第 ${Math.floor(r.n1 * 0.01) + 1} 差)`, pc(r.var99), amt(r.var99)) +
+    row('比它更差的日子平均', pc(r.es99), amt(r.es99)) +
+    row(`最差單日(${md(r.w1[1])})`, pc(r.w1[0]), amt(r.w1[0])) +
+    row(`最差 5 個交易日(${md(r.w5.a)}–${md(r.w5.b)})`, pc(r.w5.v), amt(r.w5.v)) +
+    row(`最差 20 個交易日(${md(r.w20.a)}–${md(r.w20.b)})`, pc(r.w20.v), amt(r.w20.v)) + '</tbody></table></div>';
+  o += '<div class="tblwrap"><table class="hg"><thead><tr><th>壓力情境(大盤 × β ＋ 匯率)</th><th class="num">報酬</th><th class="num">USD K</th></tr></thead><tbody>' +
+    r.scen.map(x => row(`${esc(x.n)}(${esc(x.a.slice(2).replace(/-/g, '/'))}–${esc(x.b.slice(5).replace('-', '/'))})`, pc(x.pl / r.tot), fmt0(x.pl))).join('') +
+    row('各市場大盤同步 −10%', pc(r.h10 / r.tot), fmt0(r.h10)) + row('各市場大盤同步 −20%', pc(r.h20 / r.tot), fmt0(r.h20)) +
+    row('非美元貨幣對美元貶值 5%', pc(r.fxd / r.tot), fmt0(r.fxd)) +
+    row(`最大部位(${esc(r.big.name)})單獨 −30%`, pc(r.big.mv * -0.3 / r.tot), fmt0(r.big.mv * -0.3)) + '</tbody></table></div></div>';
+  o += `<div class="note hgn">算法:每個部位的美元報酬拆成「β × 當地大盤」「匯率」「個別」三塊,各塊與組合報酬的共變異 ÷ 組合變異即為占比,加總 100%;共變異用 5 個交易日的重疊報酬(避開各市場收盤時間不同)。` +
+    `壓力情境只算大盤與匯率兩塊,不含個別風險,實際損失可能更大;歷史模擬則含個別風險,但只有一年樣本。` +
+    `${r.out.length ? `${r.out.length} 個有報價但缺日線或基準的部位未納入。` : ''}</div>`;
+  return o;
+}
+function renderHedge() {
+  const el = $('hedgecard');
+  if (!el) return;
+  if ((!HEDGE || !Array.isArray(HEDGE.sections)) && !HEDGE_BETA) {
+    el.innerHTML = HEDGE_MSG ? `<h2>避險與每週評分</h2><div class="note">${esc(HEDGE_MSG)}</div>` : '';
+    el.style.display = HEDGE_MSG ? '' : 'none';
+    return;
+  }
+  el.style.display = '';
+  const h = (HEDGE && Array.isArray(HEDGE.sections)) ? HEDGE : {sections: []}, coll = !EDIT && COLLAPSED.has(fnv(HEDGE_CKEY));
+  const tm = t => t ? new Date(t).toLocaleString('zh-TW', {timeZone: 'Asia/Taipei', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false}) : '';
+  const edt = (k, v, ph, sec) => {
+    if (HEDGE_ED && HEDGE_ED.k === k && HEDGE_ED.sec === sec) return `<input class="hgin" data-k="${k}"${sec == null ? '' : ` data-sec="${sec}"`} value="${esc(v || '')}">`;
+    return EDIT ? `<span class="hged" data-hk="${k}"${sec == null ? '' : ` data-sec="${sec}"`} title="點一下修改">${esc(v || '') || `<span class="mut">${ph}</span>`}</span>` : esc(v || '');
+  };
+  let grand = 0, grandN = 0, body = '';
+  h.sections.forEach((sec, si) => {
+    const cols = sec.cols || [], rows = sec.rows || [];
+    const mvC = cols.indexOf('市值');
+    const txt = cols.map((_, ci) => ci === 0 || rows.some(r => !hgIsNum(String(r[ci] || ''))));
+    // 市值欄:先算每一列要顯示的值(對得上持倉用即時市值,對不上用存的文字),小計列 = 上面各列加總
+    const live = rows.map(r => mvC >= 0 ? hgLiveMv(r[0]) : null);
+    let run = 0, any = false;
+    const shown = rows.map((r, ri) => {
+      if (mvC < 0) return null;
+      if (/小計|合計/.test(r[0] || '')) { const v = any ? run : hgNum(r[mvC]); if (v != null) { grand += v; grandN++; } run = 0; any = false; return v; }
+      const v = live[ri] != null ? live[ri] : hgNum(r[mvC]);
+      if (v != null) { run += v; if (live[ri] != null) any = true; }
+      return v;
+    });
+    body += `<h3 class="hgh">${esc(sec.title || '')}</h3><div class="tblwrap"><table class="hg"><thead><tr>${cols.map((c, ci) => `<th class="${txt[ci] ? '' : 'num'}">${esc(c)}</th>`).join('')}</tr></thead><tbody>` +
+      rows.map((r, ri) => `<tr class="${/小計|合計/.test(r[0] || '') ? 'hgsub' : ''}">` + cols.map((_, ci) => {
+        const v = String(r[ci] == null ? '' : r[ci]);
+        if (HEDGE_ED && HEDGE_ED.sec === si && HEDGE_ED.r === ri && HEDGE_ED.c === ci)
+          return `<td><input class="hgin" data-sec="${si}" data-r="${ri}" data-c="${ci}" value="${esc(v)}"></td>`;
+        if (ci === mvC && shown[ri] != null && (live[ri] != null || /小計|合計/.test(r[0] || '')))
+          return `<td class="num" title="依目前持倉即時計算">${fmt0(shown[ri])}</td>`;
+        return `<td class="${txt[ci] ? '' : 'num '}${txt[ci] ? '' : hgSign(v)}${EDIT ? ' hged' : ''}"${EDIT ? ` data-sec="${si}" data-r="${ri}" data-c="${ci}" title="點一下修改"` : ''}>${esc(v)}</td>`;
+      }).join('') + '</tr>').join('') + '</tbody></table></div>' +
+      ((sec.note || EDIT) ? `<div class="note hgn">${edt('snote', sec.note, '＋說明', si)}</div>` : '');
+  });
+  el.innerHTML = `<div class="csec${coll ? ' collapsed' : ''}" data-hckey="1"><h2 class="hgt">${EDIT ? '' : `<span class="gtoggle">${coll ? '▸' : '▾'}</span> `}避險與每週評分` +
+    `<span class="mut" style="font-size:13px;font-weight:400"> · ${esc(h.asof || '')}${grandN ? ` · 依目前持倉 ${fmt0(grand)} USD K` : ''}</span></h2>` +
+    `<div class="note"><b>${edt('title', h.title, '＋標題')}</b>${h.at ? ` · ${esc(h.by || '')} 更新於 ${esc(tm(h.at))}` : ''}` +
+    `${h.editAt && (!h.at || h.editAt > h.at) ? ` · <span class="up">${esc(h.editBy || '')} 手動修改於 ${esc(tm(h.editAt))}</span>` : ''}` +
+    `${EDIT ? ` · 資料日期 ${edt('asof', h.asof, '＋日期')}` : ''}<br>${edt('note', h.note, '＋備註')}</div>` +
+    `<div class="tblwrap hgwrap">${hgBetaHtml()}${hgRiskHtml()}${body}</div>` +
+    `<div class="note">每週排程整份更新;進入編輯模式後點任何一格可以手動修改,下一期更新時會被新內容取代。市值欄對得上持倉的列用這一頁的即時市值。${HEDGE_MSG ? ' · ' + esc(HEDGE_MSG) : ''}</div></div>`;
+  const i = el.querySelector('.hgin');
+  if (i) { i.focus(); i.select(); }
+}
+async function hedgeSave(i) {
+  if (!i || i.dataset.done) return;
+  i.dataset.done = '1';
+  const b = i.dataset.k ? {k: i.dataset.k, sec: i.dataset.sec, key: i.dataset.key, v: i.value.trim()} : {sec: i.dataset.sec, r: i.dataset.r, c: i.dataset.c, v: i.value.trim()};
+  b.who = '投資組合看板';
+  HEDGE_ED = null;
+  try {
+    const r = await fetch(HEDGE_URL, {method: 'POST', headers: {'x-hedge-token': await hedgeTok(), 'Content-Type': 'application/json'}, body: JSON.stringify(b)});
+    const j = await r.json();
+    if (j.hedge) { HEDGE = j.hedge; HEDGE_MSG = ''; } else HEDGE_MSG = '沒有存到:' + (j.error || r.status);
+  } catch (e) { HEDGE_MSG = '沒有存到(連線)'; }
+  renderHedge();
+}
+document.addEventListener('click', e => {
+  const el = $('hedgecard');
+  if (!el || !e.target.closest || !el.contains(e.target) || e.target.closest('.hgin')) return;
+  if (!EDIT) {
+    if (e.target.closest('.hgt')) { const k = fnv(HEDGE_CKEY); COLLAPSED.has(k) ? COLLAPSED.delete(k) : COLLAPSED.add(k); saveColl(); renderHedge(); }
+    return;
+  }
+  const td = e.target.closest('td.hged'), sp = e.target.closest('span.hged');
+  if (td) { HEDGE_ED = {sec: +td.dataset.sec, r: +td.dataset.r, c: +td.dataset.c}; renderHedge(); }
+  else if (sp) { HEDGE_ED = {k: sp.dataset.hk, key: sp.dataset.key, fid: sp.dataset.fid, sec: sp.dataset.sec == null ? undefined : +sp.dataset.sec}; renderHedge(); }
+});
+document.addEventListener('keydown', e => {
+  const i = e.target.closest && e.target.closest('.hgin');
+  if (!i) return;
+  if (e.key === 'Enter') { e.preventDefault(); hedgeSave(i); }
+  else if (e.key === 'Escape') { i.dataset.done = '1'; HEDGE_ED = null; renderHedge(); }
+});
+document.addEventListener('focusout', e => { const i = e.target.closest && e.target.closest('.hgin'); if (i) hedgeSave(i); });
+setTimeout(loadHedge, 1200);
+
