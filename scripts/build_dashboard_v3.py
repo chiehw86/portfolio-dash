@@ -105,7 +105,7 @@ for _t in P["trims"]:
 # 「我貼上去的那一份到底生效了沒有」,以前只能繞去 GitHub 比檔案大小。
 # 版本號由交付 yml 時手動遞增;後面六碼是四個腳本內容的雜湊,
 # 就算版本號忘了改也會跟著變,所以它不會說謊。
-BUILD_TAG = "v164"
+BUILD_TAG = "v165"
 import hashlib as _hl
 _sig = _hl.md5(b"".join(
     open(_f, "rb").read()
@@ -227,7 +227,7 @@ JS = open("v3.js").read()
 html = ("""<!DOCTYPE html>
 <html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self' https://api.github.com https://stock-watch.chieh86.workers.dev; base-uri 'none'; form-action 'none'">
 <title>投資組合 Dashboard</title>
 <meta name="theme-color" content="#0f172a">
 <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAABMUlEQVR42u3ZsQ6CMBDG8UIIq6MbkxMmvv9zmOjk5GM4OTQhBiht7670Tr5OxDj8f7TUEpvTeXSWR+uMDwAAAAAAAAAAAIAjAzrlffd+8Be3z9veDEz1s2sbgGXxqgEPMQCJ6yf0HLem6zVuo7P6ULeNZyBarw7we/tT6nUBQj9VNgC5S18XgFyvAsCprw9g1lcG8OtrAkTqqwGk6usABOtlAD6I9jPErHfONcx/aJbd202Ew0Kpl/rQLfefr8bRZqnIDKSnTBLZpc8ChF44CKoKgOiijzIE6/MAWW96hO+XBZBrxLcdCoB/L+/9UKI+CZC70+88uqI3fofRmq7fAixbFdanHiV0psdPo75bc73AaVT1DAAAwBEA69voZbwqbH09H384A9hGAQAAAAAAMD2+Obd63p9NicoAAAAASUVORK5CYII=">
@@ -252,6 +252,7 @@ html = ("""<!DOCTYPE html>
 <div class="card" id="riskcard"></div>
 <div id="regions"></div>
 <div class="card" id="closedcard"></div>
+<div class="card" id="hedgecard" style="display:none"></div>
 <div class="card" id="histcard"><h2>資產走勢(USD K)</h2><div id="histchart"></div></div>
 <div class="card" id="fxcard"><h2>外幣曝險與避險比率</h2><div id="fxexp"></div></div>
 <div class="card"><h2>YTD 損益主要貢獻(USD K,前 12 大)</h2><div id="plchart"></div></div>
