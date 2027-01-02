@@ -3069,6 +3069,8 @@ function hgLiveMv(label) {
 // ── 持股 Beta 與避險試算 ──
 // 持股直接取這一頁有即時報價的部位(不含重複列示);Beta、基準與避險工具的規格由另一端算好送來,
 // 這裡只負責分組、加權與換算口數 —— 所以這支腳本裡不會出現任何基準或工具的名稱。
+// 金額顯示:內部用千美元算,畫面一律百萬美元(位數隨大小調整)
+const hgM = k => { if (k == null || !isFinite(k)) return '—'; const v = k / 1000, a = Math.abs(v); return v.toLocaleString('en-US', a >= 100 ? {maximumFractionDigits: 0} : a >= 10 ? {minimumFractionDigits: 1, maximumFractionDigits: 1} : a >= 1 ? {minimumFractionDigits: 2, maximumFractionDigits: 2} : a >= 0.1 || a === 0 ? {minimumFractionDigits: 3, maximumFractionDigits: 3} : {minimumFractionDigits: 4, maximumFractionDigits: 4}); };
 const HG_SFX = {TPE: '.TW', TWO: '.TWO', TYO: '.T', KRX: '.KS', KOSDAQ: '.KQ', LON: '.L'};
 function hgYsym(t) {
   const a = String(t || '').split(':'), c = (a[0] || '').trim().toUpperCase(), ex = (a[1] || '').toUpperCase();
@@ -3106,13 +3108,13 @@ function hgBetaHtml() {
     const wsum = f => { let a = 0, w = 0; g.rows.forEach(x => { const v = f(x); if (v != null) { a += v * x.mv; w += x.mv; } }); return w ? {exp: a, beta: a / w} : null; };
     const wm = wsum(x => x.r.m && x.r.m.beta);
     const wh = hd.map((_, j) => wsum(x => x.r[hk] && x.r[hk][j] && x.r[hk][j].beta));
-    o += `<div class="note hgn"><b>${esc(g.nm)}</b> · ${fmt0(tot)} USD K</div><div class="tblwrap"><table class="hg"><thead><tr><th>部位</th><th>分類</th><th class="num">市值</th>` +
+    o += `<div class="note hgn"><b>${esc(g.nm)}</b> · ${hgM(tot)} 百萬美元</div><div class="tblwrap"><table class="hg"><thead><tr><th>部位</th><th>分類</th><th class="num">市值</th>` +
       `<th class="num">β ${esc((M.mkt || {}).n || '大盤')}</th><th class="num">相關</th>` +
       hd.map(x => `<th class="num">β ${esc(x.n)}</th><th class="num">相關</th>`).join('') + '</tr></thead><tbody>' +
-      g.rows.sort((a, b) => b.mv - a.mv).map(x => `<tr><td>${esc(x.name)}</td><td class="mut">${esc(x.grp)}</td><td class="num">${fmt0(x.mv)}</td>` +
+      g.rows.sort((a, b) => b.mv - a.mv).map(x => `<tr><td>${esc(x.name)}</td><td class="mut">${esc(x.grp)}</td><td class="num">${hgM(x.mv)}</td>` +
         `<td class="num">${hgB(x.r.m && x.r.m.beta)}</td><td class="num mut">${hgB(x.r.m && x.r.m.corr)}</td>` +
         hd.map((_, j) => { const q = x.r[hk] && x.r[hk][j]; return `<td class="num">${hgB(q && q.beta)}</td><td class="num mut">${hgB(q && q.corr)}</td>`; }).join('') + '</tr>').join('') +
-      `<tr class="hgsub"><td>加權合計</td><td></td><td class="num">${fmt0(tot)}</td><td class="num">${hgB(wm && wm.beta)}</td><td></td>` +
+      `<tr class="hgsub"><td>加權合計</td><td></td><td class="num">${hgM(tot)}</td><td class="num">${hgB(wm && wm.beta)}</td><td></td>` +
       wh.map(w => `<td class="num">${hgB(w && w.beta)}</td><td></td>`).join('') + '</tr></tbody></table></div>';
     // 避險試算:Beta 調整後曝險 = Σ 市值 × Beta;每口(股)名目 = 價位 × 每點金額,換成美元
     const lines = [];
@@ -3125,32 +3127,33 @@ function hgBetaHtml() {
         const per = f.mult == null ? (+cfg[ck] || null) : (px && fx ? px * f.mult / fx / 1000 : null);   // USD K
         const qty = pct => per ? (w.exp * pct / per) : null;
         const fq = v => v == null ? '<span class="mut">—</span>' : (per < 1 ? fmt0(v) : v.toFixed(1));
-        const shown = per == null ? '' : (per < 1 ? per.toFixed(3) : fmt1(per));
+        const shown = per == null ? '' : hgM(per);
         const perCell = !ck || f.px ? (shown || '<span class="mut">—</span>')
-          : (HEDGE_ED && HEDGE_ED.k === 'cfg' && HEDGE_ED.key === ck && HEDGE_ED.fid === f.id ? `<input class="hgin" data-k="cfg" data-key="${ck}" value="${esc(cfg[ck] == null ? '' : cfg[ck])}">`
-             : (EDIT ? `<span class="hged" data-hk="cfg" data-key="${ck}" data-fid="${f.id}" title="${f.lk ? '點一下輸入指數點數' : '點一下輸入每口名目金額(USD K)'}">${cfg[ck] != null ? (f.lk ? '指數 ' + fmt1(cfg[ck]) + ' → ' + shown : shown) : '<span class="mut">＋輸入' + (f.lk ? '指數點數' : '') + '</span>'}</span>`
+          : (HEDGE_ED && HEDGE_ED.k === 'cfg' && HEDGE_ED.key === ck && HEDGE_ED.fid === f.id ? `<input class="hgin" data-k="cfg" data-key="${ck}"${f.lk ? '' : ' data-mul="1000"'} value="${esc(cfg[ck] == null ? '' : (f.lk ? cfg[ck] : cfg[ck] / 1000))}">`
+             : (EDIT ? `<span class="hged" data-hk="cfg" data-key="${ck}" data-fid="${f.id}" title="${f.lk ? '點一下輸入指數點數' : '點一下輸入每口名目金額(百萬美元)'}">${cfg[ck] != null ? (f.lk ? '指數 ' + fmt1(cfg[ck]) + ' → ' + shown : shown) : '<span class="mut">＋輸入' + (f.lk ? '指數點數' : '') + '</span>'}</span>`
                      : (cfg[ck] != null ? shown : `<span class="mut">未設定(編輯模式可填${f.lk ? '指數點數' : ''})</span>`)));
         // 25% 避險:下單口數取整數(至少 1 口);保證金與預留額度用美元
         const q = qty(0.25), n = q == null ? null : Math.max(1, Math.round(q)), mk = f.id + '_im';
-        const im = cfg[mk] != null ? +cfg[mk] : (f.im != null ? +f.im : null), up = (B.up || {})[f.ref];
-        const imCell = HEDGE_ED && HEDGE_ED.k === 'cfg' && HEDGE_ED.key === mk ? `<input class="hgin" data-k="cfg" data-key="${mk}" value="${esc(im == null ? '' : im)}">`
-          : (EDIT ? `<span class="hged" data-hk="cfg" data-key="${mk}" data-fid="${f.id}" title="點一下輸入券商收的每口原始保證金(美元)">${im != null ? fmt0(im) : '<span class="mut">＋輸入</span>'}</span>`
-                  : (im != null ? fmt0(im) + (cfg[mk] == null && f.imd ? `<span class="mut"> 參考</span>` : '') : '<span class="mut">未設定</span>'));
+        const imfx = f.imc ? +FX[f.imc] : 1;
+        const im = cfg[mk] != null ? +cfg[mk] : (f.im != null && imfx ? +f.im / imfx : null), up = (B.up || {})[f.ref];
+        const imCell = HEDGE_ED && HEDGE_ED.k === 'cfg' && HEDGE_ED.key === mk ? `<input class="hgin" data-k="cfg" data-key="${mk}" data-mul="1000000" value="${esc(im == null ? '' : +(im / 1e6).toFixed(6))}">`
+          : (EDIT ? `<span class="hged" data-hk="cfg" data-key="${mk}" data-fid="${f.id}" title="點一下輸入券商收的每口原始保證金(百萬美元)">${im != null ? hgM(im / 1000) : '<span class="mut">＋輸入</span>'}</span>`
+                  : (im != null ? hgM(im / 1000) + (cfg[mk] == null && f.imd ? `<span class="mut" title="${esc(f.imd)}"> 參考</span>` : '') : '<span class="mut">未設定</span>'));
         const stress = n != null && per && up ? n * per * 1000 * up.v : null;
-        lines.push(`<tr><td>${esc(f.n)}</td><td class="num">${hgB(w.beta)}</td><td class="num">${fmt0(w.exp)}</td><td class="num">${perCell}</td>` +
-          `<td class="num">${fmt0(w.exp * 0.25)}</td><td class="num">${fq(q)}</td><td class="num">${n == null ? '<span class="mut">—</span>' : n}</td>` +
-          `<td class="num">${imCell}</td><td class="num">${n != null && im != null ? fmt0(n * im) : '<span class="mut">—</span>'}</td>` +
+        lines.push(`<tr><td>${esc(f.n)}</td><td class="num">${hgB(w.beta)}</td><td class="num">${hgM(w.exp)}</td><td class="num">${perCell}</td>` +
+          `<td class="num">${hgM(w.exp * 0.25)}</td><td class="num">${fq(q)}</td><td class="num">${n == null ? '<span class="mut">—</span>' : n}</td>` +
+          `<td class="num">${imCell}</td><td class="num">${n != null && im != null ? hgM(n * im / 1000) : '<span class="mut">—</span>'}</td>` +
           `<td class="num"${up ? ` title="${esc(up.a)} 至 ${esc(up.b)}"` : ''}>${up ? '+' + (up.v * 100).toFixed(1) + '%' : '<span class="mut">—</span>'}</td>` +
-          `<td class="num">${stress == null ? '<span class="mut">—</span>' : fmt0(stress)}</td>` +
-          `<td class="num"><b>${stress != null && im != null ? fmt0(n * im + stress) : '<span class="mut">—</span>'}</b></td></tr>`);
+          `<td class="num">${stress == null ? '<span class="mut">—</span>' : hgM(stress / 1000)}</td>` +
+          `<td class="num"><b>${stress != null && im != null ? hgM((n * im + stress) / 1000) : '<span class="mut">—</span>'}</b></td></tr>`);
       });
     });
     if (lines.length) o += `<div class="tblwrap"><table class="hg hgcalc"><thead><tr><th>避險工具</th><th class="num">加權 β</th><th class="num">β 調整曝險</th><th class="num">每口名目</th>` +
-      `<th class="num">25% 名目</th><th class="num">口數</th><th class="num">下單口數</th><th class="num">每口保證金(美元)</th><th class="num">保證金(美元)</th>` +
-      `<th class="num">壓力漲幅</th><th class="num">壓力追繳(美元)</th><th class="num">建議預留(美元)</th></tr></thead><tbody>` + lines.join('') + '</tbody></table></div>';
+      `<th class="num">25% 名目</th><th class="num">口數</th><th class="num">下單口數</th><th class="num">每口保證金</th><th class="num">保證金</th>` +
+      `<th class="num">壓力漲幅</th><th class="num">壓力追繳</th><th class="num">建議預留</th></tr></thead><tbody>` + lines.join('') + '</tbody></table></div>';
   });
-  o += `<div class="note hgn">金額單位 USD K。${esc(B.note || '')}。β 調整曝險 = Σ 市值 × 對該工具的 β;口數 = 25% 避險名目 ÷ 每口名目,下單口數取整數(不足 1 口以 1 口計,等於超額避險)。保證金 = 下單口數 × 每口原始保證金(標「參考」的是公開的指示性金額,以券商實際收取為準,編輯模式可改)。壓力追繳 = 下單口數 × 每口名目 × 該指數十年內 20 個交易日的最大漲幅(空頭期貨在指數上漲時虧損,要補現金);建議預留 = 保證金 + 壓力追繳,按期貨與現股不同帳戶、不能互抵計算。未計交易成本與展期。` +
-    `相關係數低(約 0.3 以下)表示該工具對這檔的避險效果有限。${rest.length ? `沒有即時報價的部位(基金、私募、靜態淨值)未納入,合計 ${fmt0(restMv)} USD K。` : ''}</div>`;
+  o += `<div class="note hgn">金額單位:百萬美元。${esc(B.note || '')}。β 調整曝險 = Σ 市值 × 對該工具的 β;口數 = 25% 避險名目 ÷ 每口名目,下單口數取整數(不足 1 口以 1 口計,等於超額避險)。保證金 = 下單口數 × 每口原始保證金(標「參考」的是公開的指示性金額,以券商實際收取為準,編輯模式可改)。壓力追繳 = 下單口數 × 每口名目 × 該指數十年內 20 個交易日的最大漲幅(空頭期貨在指數上漲時虧損,要補現金);建議預留 = 保證金 + 壓力追繳,按期貨與現股不同帳戶、不能互抵計算。未計交易成本與展期。` +
+    `相關係數低(約 0.3 以下)表示該工具對這檔的避險效果有限。${rest.length ? `沒有即時報價的部位(基金、私募、靜態淨值)未納入,合計 ${hgM(restMv)} 百萬美元。` : ''}</div>`;
   return o;
 }
 // ── 風險分解與壓力測試 ──
@@ -3213,9 +3216,9 @@ function hgRiskHtml() {
   try { r = hgRiskCalc(); } catch (e) { return ''; }
   if (!r) return '';
   const pc = (v, d) => (v * 100).toFixed(d == null ? 1 : d) + '%', md = d => String(d).slice(5).replace('-', '/');
-  const amt = v => `${fmt0(v * r.tot)}`, row = (a, b, c) => `<tr><td>${a}</td><td class="num">${b}</td><td class="num">${c}</td></tr>`;
+  const amt = v => hgM(v * r.tot), row = (a, b, c) => `<tr><td>${a}</td><td class="num">${b}</td><td class="num">${c}</td></tr>`;
   const idTot = r.idio.reduce((s, x) => s + x.v, 0);
-  let o = `<h3 class="hgh">風險分解與壓力測試</h3><div class="note hgn">涵蓋 ${r.pos.length} 個有日線的部位,合計 ${fmt0(r.tot)} USD K;以今天的權重套用 ${md(r.from)}–${md(r.to)} 的歷史報酬。` +
+  let o = `<h3 class="hgh">風險分解與壓力測試</h3><div class="note hgn">涵蓋 ${r.pos.length} 個有日線的部位,合計 ${hgM(r.tot)} 百萬美元;以今天的權重套用 ${md(r.from)}–${md(r.to)} 的歷史報酬。` +
     `<b>年化波動 ${pc(r.vol)}</b>(未計期貨等避險部位)。</div>`;
   o += '<div class="hg2"><div class="tblwrap"><table class="hg"><thead><tr><th>風險來源</th><th class="num">占組合波動</th></tr></thead><tbody>' +
     r.fac.map(x => `<tr><td>${esc(x.nm)}</td><td class="num">${pc(x.v)}</td></tr>`).join('') +
@@ -3223,17 +3226,17 @@ function hgRiskHtml() {
     `<tr class="hgsub"><td>個別風險合計(指數期貨避不掉)</td><td class="num">${pc(idTot)}</td></tr></tbody></table></div>`;
   o += '<div class="tblwrap"><table class="hg"><thead><tr><th>部位</th><th class="num">權重</th><th class="num">自身年化波動</th><th class="num">占組合波動</th></tr></thead><tbody>' +
     r.per.map(x => `<tr><td>${esc(x.nm)}</td><td class="num">${pc(x.w)}</td><td class="num">${pc(x.vol, 0)}</td><td class="num">${pc(x.rc)}</td></tr>`).join('') + '</tbody></table></div></div>';
-  o += '<div class="hg2"><div class="tblwrap"><table class="hg"><thead><tr><th>歷史模擬(今天的權重)</th><th class="num">報酬</th><th class="num">USD K</th></tr></thead><tbody>' +
+  o += '<div class="hg2"><div class="tblwrap"><table class="hg"><thead><tr><th>歷史模擬(今天的權重)</th><th class="num">報酬</th><th class="num">百萬美元</th></tr></thead><tbody>' +
     row(`單日 99% 損失(${r.n1} 天裡第 ${Math.floor(r.n1 * 0.01) + 1} 差)`, pc(r.var99), amt(r.var99)) +
     row('比它更差的日子平均', pc(r.es99), amt(r.es99)) +
     row(`最差單日(${md(r.w1[1])})`, pc(r.w1[0]), amt(r.w1[0])) +
     row(`最差 5 個交易日(${md(r.w5.a)}–${md(r.w5.b)})`, pc(r.w5.v), amt(r.w5.v)) +
     row(`最差 20 個交易日(${md(r.w20.a)}–${md(r.w20.b)})`, pc(r.w20.v), amt(r.w20.v)) + '</tbody></table></div>';
-  o += '<div class="tblwrap"><table class="hg"><thead><tr><th>壓力情境(大盤 × β ＋ 匯率)</th><th class="num">報酬</th><th class="num">USD K</th></tr></thead><tbody>' +
-    r.scen.map(x => row(`${esc(x.n)}(${esc(x.a.slice(2).replace(/-/g, '/'))}–${esc(x.b.slice(5).replace('-', '/'))})`, pc(x.pl / r.tot), fmt0(x.pl))).join('') +
-    row('各市場大盤同步 −10%', pc(r.h10 / r.tot), fmt0(r.h10)) + row('各市場大盤同步 −20%', pc(r.h20 / r.tot), fmt0(r.h20)) +
-    row('非美元貨幣對美元貶值 5%', pc(r.fxd / r.tot), fmt0(r.fxd)) +
-    row(`最大部位(${esc(r.big.name)})單獨 −30%`, pc(r.big.mv * -0.3 / r.tot), fmt0(r.big.mv * -0.3)) + '</tbody></table></div></div>';
+  o += '<div class="tblwrap"><table class="hg"><thead><tr><th>壓力情境(大盤 × β ＋ 匯率)</th><th class="num">報酬</th><th class="num">百萬美元</th></tr></thead><tbody>' +
+    r.scen.map(x => row(`${esc(x.n)}(${esc(x.a.slice(2).replace(/-/g, '/'))}–${esc(x.b.slice(5).replace('-', '/'))})`, pc(x.pl / r.tot), hgM(x.pl))).join('') +
+    row('各市場大盤同步 −10%', pc(r.h10 / r.tot), hgM(r.h10)) + row('各市場大盤同步 −20%', pc(r.h20 / r.tot), hgM(r.h20)) +
+    row('非美元貨幣對美元貶值 5%', pc(r.fxd / r.tot), hgM(r.fxd)) +
+    row(`最大部位(${esc(r.big.name)})單獨 −30%`, pc(r.big.mv * -0.3 / r.tot), hgM(r.big.mv * -0.3)) + '</tbody></table></div></div>';
   o += `<div class="note hgn">算法:每個部位的美元報酬拆成「β × 當地大盤」「匯率」「個別」三塊,各塊與組合報酬的共變異 ÷ 組合變異即為占比,加總 100%;共變異用 5 個交易日的重疊報酬(避開各市場收盤時間不同)。` +
     `壓力情境只算大盤與匯率兩塊,不含個別風險,實際損失可能更大;歷史模擬則含個別風險,但只有一年樣本。` +
     `${r.out.length ? `${r.out.length} 個有報價但缺日線或基準的部位未納入。` : ''}</div>`;
@@ -3260,7 +3263,7 @@ function renderHedge() {
     const mvC = cols.indexOf('市值');
     const txt = cols.map((_, ci) => ci === 0 || rows.some(r => !hgIsNum(String(r[ci] || ''))));
     // 市值欄:先算每一列要顯示的值(對得上持倉用即時市值,對不上用存的文字),小計列 = 上面各列加總
-    const live = rows.map(r => mvC >= 0 ? hgLiveMv(r[0]) : null);
+    const live = rows.map(r => { const v = mvC >= 0 ? hgLiveMv(r[0]) : null; return v == null ? null : v / 1000; });   // 百萬美元
     let run = 0, any = false;
     const shown = rows.map((r, ri) => {
       if (mvC < 0) return null;
@@ -3275,25 +3278,26 @@ function renderHedge() {
         if (HEDGE_ED && HEDGE_ED.sec === si && HEDGE_ED.r === ri && HEDGE_ED.c === ci)
           return `<td><input class="hgin" data-sec="${si}" data-r="${ri}" data-c="${ci}" value="${esc(v)}"></td>`;
         if (ci === mvC && shown[ri] != null && (live[ri] != null || /小計|合計/.test(r[0] || '')))
-          return `<td class="num" title="依目前持倉即時計算">${fmt0(shown[ri])}</td>`;
+          return `<td class="num" title="依目前持倉即時計算">${hgM(shown[ri] * 1000)}</td>`;
         return `<td class="${txt[ci] ? '' : 'num '}${txt[ci] ? '' : hgSign(v)}${EDIT ? ' hged' : ''}"${EDIT ? ` data-sec="${si}" data-r="${ri}" data-c="${ci}" title="點一下修改"` : ''}>${esc(v)}</td>`;
       }).join('') + '</tr>').join('') + '</tbody></table></div>' +
       ((sec.note || EDIT) ? `<div class="note hgn">${edt('snote', sec.note, '＋說明', si)}</div>` : '');
   });
   el.innerHTML = `<div class="csec${coll ? ' collapsed' : ''}" data-hckey="1"><h2 class="hgt">${EDIT ? '' : `<span class="gtoggle">${coll ? '▸' : '▾'}</span> `}避險與每週評分` +
-    `<span class="mut" style="font-size:13px;font-weight:400"> · ${esc(h.asof || '')}${grandN ? ` · 依目前持倉 ${fmt0(grand)} USD K` : ''}</span></h2>` +
+    `<span class="mut" style="font-size:13px;font-weight:400"> · ${esc(h.asof || '')}${grandN ? ` · 依目前持倉 ${hgM(grand * 1000)} 百萬美元` : ''}</span></h2>` +
     `<div class="note"><b>${edt('title', h.title, '＋標題')}</b>${h.at ? ` · ${esc(h.by || '')} 更新於 ${esc(tm(h.at))}` : ''}` +
     `${h.editAt && (!h.at || h.editAt > h.at) ? ` · <span class="up">${esc(h.editBy || '')} 手動修改於 ${esc(tm(h.editAt))}</span>` : ''}` +
     `${EDIT ? ` · 資料日期 ${edt('asof', h.asof, '＋日期')}` : ''}<br>${edt('note', h.note, '＋備註')}</div>` +
     `<div class="tblwrap hgwrap">${hgBetaHtml()}${hgRiskHtml()}${body}</div>` +
-    `<div class="note">每週排程整份更新;進入編輯模式後點任何一格可以手動修改,下一期更新時會被新內容取代。市值欄對得上持倉的列用這一頁的即時市值。${HEDGE_MSG ? ' · ' + esc(HEDGE_MSG) : ''}</div></div>`;
+    `<div class="note">每週排程整份更新;進入編輯模式後點任何一格可以手動修改,下一期更新時會被新內容取代。金額單位一律百萬美元;市值欄對得上持倉的列用這一頁的即時市值。${HEDGE_MSG ? ' · ' + esc(HEDGE_MSG) : ''}</div></div>`;
   const i = el.querySelector('.hgin');
   if (i) { i.focus(); i.select(); }
 }
 async function hedgeSave(i) {
   if (!i || i.dataset.done) return;
   i.dataset.done = '1';
-  const b = i.dataset.k ? {k: i.dataset.k, sec: i.dataset.sec, key: i.dataset.key, v: i.value.trim()} : {sec: i.dataset.sec, r: i.dataset.r, c: i.dataset.c, v: i.value.trim()};
+  const raw = i.value.trim(), mul = +i.dataset.mul || 0, num = +raw.replace(/,/g, '');
+  const b = i.dataset.k ? {k: i.dataset.k, sec: i.dataset.sec, key: i.dataset.key, v: mul && raw !== '' && isFinite(num) ? String(+(num * mul).toFixed(2)) : raw} : {sec: i.dataset.sec, r: i.dataset.r, c: i.dataset.c, v: i.value.trim()};
   b.who = '投資組合看板';
   HEDGE_ED = null;
   try {
