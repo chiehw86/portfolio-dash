@@ -3130,14 +3130,26 @@ function hgBetaHtml() {
           : (HEDGE_ED && HEDGE_ED.k === 'cfg' && HEDGE_ED.key === ck && HEDGE_ED.fid === f.id ? `<input class="hgin" data-k="cfg" data-key="${ck}" value="${esc(cfg[ck] == null ? '' : cfg[ck])}">`
              : (EDIT ? `<span class="hged" data-hk="cfg" data-key="${ck}" data-fid="${f.id}" title="${f.lk ? '點一下輸入指數點數' : '點一下輸入每口名目金額(USD K)'}">${cfg[ck] != null ? (f.lk ? '指數 ' + fmt1(cfg[ck]) + ' → ' + shown : shown) : '<span class="mut">＋輸入' + (f.lk ? '指數點數' : '') + '</span>'}</span>`
                      : (cfg[ck] != null ? shown : `<span class="mut">未設定(編輯模式可填${f.lk ? '指數點數' : ''})</span>`)));
+        // 25% 避險:下單口數取整數(至少 1 口);保證金與預留額度用美元
+        const q = qty(0.25), n = q == null ? null : Math.max(1, Math.round(q)), mk = f.id + '_im';
+        const im = cfg[mk] != null ? +cfg[mk] : (f.im != null ? +f.im : null), up = (B.up || {})[f.ref];
+        const imCell = HEDGE_ED && HEDGE_ED.k === 'cfg' && HEDGE_ED.key === mk ? `<input class="hgin" data-k="cfg" data-key="${mk}" value="${esc(im == null ? '' : im)}">`
+          : (EDIT ? `<span class="hged" data-hk="cfg" data-key="${mk}" data-fid="${f.id}" title="點一下輸入券商收的每口原始保證金(美元)">${im != null ? fmt0(im) : '<span class="mut">＋輸入</span>'}</span>`
+                  : (im != null ? fmt0(im) + (cfg[mk] == null && f.imd ? `<span class="mut"> 參考</span>` : '') : '<span class="mut">未設定</span>'));
+        const stress = n != null && per && up ? n * per * 1000 * up.v : null;
         lines.push(`<tr><td>${esc(f.n)}</td><td class="num">${hgB(w.beta)}</td><td class="num">${fmt0(w.exp)}</td><td class="num">${perCell}</td>` +
-          [0.25, 0.5, 1].map(pc => `<td class="num">${fmt0(w.exp * pc)}</td><td class="num">${fq(qty(pc))}</td>`).join('') + '</tr>');
+          `<td class="num">${fmt0(w.exp * 0.25)}</td><td class="num">${fq(q)}</td><td class="num">${n == null ? '<span class="mut">—</span>' : n}</td>` +
+          `<td class="num">${imCell}</td><td class="num">${n != null && im != null ? fmt0(n * im) : '<span class="mut">—</span>'}</td>` +
+          `<td class="num"${up ? ` title="${esc(up.a)} 至 ${esc(up.b)}"` : ''}>${up ? '+' + (up.v * 100).toFixed(1) + '%' : '<span class="mut">—</span>'}</td>` +
+          `<td class="num">${stress == null ? '<span class="mut">—</span>' : fmt0(stress)}</td>` +
+          `<td class="num"><b>${stress != null && im != null ? fmt0(n * im + stress) : '<span class="mut">—</span>'}</b></td></tr>`);
       });
     });
-    if (lines.length) o += `<div class="tblwrap"><table class="hg hgcalc"><thead><tr><th>避險工具</th><th class="num">加權 β</th><th class="num">β 調整曝險</th><th class="num">每口(股)名目</th>` +
-      ['25%', '50%', '100%'].map(t => `<th class="num">${t} 名目</th><th class="num">口(股)數</th>`).join('') + '</tr></thead><tbody>' + lines.join('') + '</tbody></table></div>';
+    if (lines.length) o += `<div class="tblwrap"><table class="hg hgcalc"><thead><tr><th>避險工具</th><th class="num">加權 β</th><th class="num">β 調整曝險</th><th class="num">每口名目</th>` +
+      `<th class="num">25% 名目</th><th class="num">口數</th><th class="num">下單口數</th><th class="num">每口保證金(美元)</th><th class="num">保證金(美元)</th>` +
+      `<th class="num">壓力漲幅</th><th class="num">壓力追繳(美元)</th><th class="num">建議預留(美元)</th></tr></thead><tbody>` + lines.join('') + '</tbody></table></div>';
   });
-  o += `<div class="note hgn">金額單位 USD K。${esc(B.note || '')}。β 調整曝險 = Σ 市值 × 對該工具的 β;口(股)數 = 要避險的名目 ÷ 每口(股)名目,未考慮保證金與交易成本。` +
+  o += `<div class="note hgn">金額單位 USD K。${esc(B.note || '')}。β 調整曝險 = Σ 市值 × 對該工具的 β;口數 = 25% 避險名目 ÷ 每口名目,下單口數取整數(不足 1 口以 1 口計,等於超額避險)。保證金 = 下單口數 × 每口原始保證金(標「參考」的是公開的指示性金額,以券商實際收取為準,編輯模式可改)。壓力追繳 = 下單口數 × 每口名目 × 該指數十年內 20 個交易日的最大漲幅(空頭期貨在指數上漲時虧損,要補現金);建議預留 = 保證金 + 壓力追繳,按期貨與現股不同帳戶、不能互抵計算。未計交易成本與展期。` +
     `相關係數低(約 0.3 以下)表示該工具對這檔的避險效果有限。${rest.length ? `沒有即時報價的部位(基金、私募、靜態淨值)未納入,合計 ${fmt0(restMv)} USD K。` : ''}</div>`;
   return o;
 }
